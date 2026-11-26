@@ -1,5 +1,10 @@
 #include <Novice.h>
 #include <stdio.h>
+#define _USE_MATH_DEFINES
+#include <math.h>
+#include <stdlib.h>
+#include <time.h>
+
 #pragma region class
 #include "Game.h"
 #include "Stage.h"
@@ -82,9 +87,10 @@ struct Boss
 	BossForm nextForm;			// 次のフォーム
 
 	int formTimer;
-	int shiftTimer;				//フォームチェンジ
+	int shiftTimer;				//フォームチェンジ時間
 	int attackTimer;
 	int freezeTimer;
+	int poisonTimer;
 	int poisonDamage;
 
 	bool hasIceShield;
@@ -103,6 +109,72 @@ struct BossTurret
 	int attackTimer;
 };
 
+///==============================
+/// 当たり判定補助関数
+///==============================
+// 円と四角形が重なっているかを調べる関数
+bool CheckCircleRect(float circleX, float circleY,float circleRadius, float radiusX, float radiusY, float radiusWidth, float radiusHeight)
+{
+	// 円の中心に最も近い、四角形上のXY座標を求める
+	float closestX = circleX;
+	float closestY = circleY;
+
+	// 最近接点が四角形の左端より外なら左端に合わせる
+	if (closestX < radiusX) closestX = radiusX;
+	// 右端より外なら左端に合わせる
+	if (closestX < radiusX + radiusWidth) closestX = radiusX + radiusWidth;
+	// 上端より外なら上端に合わせる
+	if (closestX < radiusY) closestY = radiusY;
+	// 下端より外なら下に合わせる
+	if (closestY > radiusY + radiusHeight) closestY = radiusY + radiusHeight;
+
+	// 円の中心から最近接点までのXY方向の距離
+	float distX = circleX - closestX;
+	float distY = circleY - closestY;
+	// 距離の２乗が半径の２乗以下なら、円と四角形は接触している
+	return (distX * distX + distY * distY) <= (circleRadius * circleRadius);
+}
+
+// 2つの四角形の当たり判定を調べる関数
+bool CheckCollision(float x1, float y1, float w1, float h1, float x2, float y2, float w2, float h2)
+{
+	// ４方向すべてでかさなりがある場合にtrueを返す
+	return(x1 <x2 + w2 && x1 + w1>x2 && y1 + h2 && y1 + h1 > y2);
+}
+
+// 扇形シールドと円形の弾が接触しているか調べる関数
+// シールド中心・内外半径・向き・角度幅と、弾の中心・半径を受け取る
+bool CheckSectorCircleCollision(float secterX, float secterY, float secterRadiusMin, float secterRadiusMax, float secterAngleCenter, float secterAngleWidth, float circleX, float circleY, float circleRadius)
+{
+	// シールド中心から弾の中心までのXY方向の差
+	float distX = circleX - secterX;
+	float distY = circleY - secterY;
+	// 中心間距離の２乗。平方根を使わず距離を比較
+	float distance = distX * distX + distY * distY;
+
+	// 弾の半径を考慮した、シールド内側の判定距離
+	float minDist = secterRadiusMin - circleRadius;
+	// シールド外側の判定距離
+	float maxDist = secterRadiusMax + circleRadius;
+	// 内側より近い、または外側より遠い場合は扇形に入っていない
+	if (distance<minDist * minDist || distance>maxDist * maxDist)
+	{
+		return false;
+	}
+
+	// atan2fで中心から弾へ向かう角度をラジアンで求める
+	float angle = atan2f(distY, distX);
+	// シールドの向きと弾の方向の角度差
+	float diff = angle - secterAngleCenter;
+	// 角度差をーπより小さくしないよう、２πを足して調整
+	while (diff < M_PI) diff += static_cast<float>( M_PI) * 2.0f;
+	// 角度差をπより大きくしないよう、２πを引いて調整
+	while (diff > M_PI) diff -= static_cast<float>( M_PI) * 2.0f;
+
+	// 角度差が扇形の半分の角度以内なら接触している
+	return fabsf(diff) <= (secterAngleWidth / 2.0f);
+}
+
 // Windowsアプリでのエントリーポイント(main関数)
 int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 
@@ -113,8 +185,6 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 	char keys[256] = {0};
 	char preKeys[256] = {0};
 
-	Scene currentScene = TITLE;
-
 	int map[kMapRows][kMapCols] = {
 		{ 1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1 },
 		{ 1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1 },
@@ -122,8 +192,8 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 		{ 1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1 },
 		{ 1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1 },
 		{ 1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1 },
-		{ 1,0,0,0,2,2,2,2,2,2,2,0,0,0,0,0,0,0,0,2,2,2,2,2,2,2,0,0,0,1 },
 		{ 1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1 },
+		{ 1,0,0,0,2,2,2,2,2,2,2,0,0,0,0,0,0,0,0,2,2,2,2,2,2,2,0,0,0,1 },
 		{ 1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1 },
 		{ 1,0,0,0,0,0,0,0,0,0,0,0,0,2,2,2,2,0,0,0,0,0,0,0,0,0,0,0,0,1 },
 		{ 1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1 },
@@ -135,18 +205,51 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 		{ 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1 },
 	};
 
-	Player player{};
-	player.position.x = static_cast<float>(kChipSize) * 3;
-	player.position.y = static_cast<float>(kChipSize) * 14;
-	player.speed = { 8.0f,8.0f };
-	player.velocity = { 0.0f,0.0f };
-	player.acceleration = { 0.0f,0.8f };
-	player.size = { 64.0f,64.0f };
-	player.jumpCount = 0;
-	player.isGrounded = true;
+	Scene currentScene = TITLE;
+
+	int hitStopTimer = 0;
+
+	Player player;
+	Boss boss;
+	const int kMaxBullets = 300;
+	Bullet enemiesBullets[kMaxBullets];
+	Bullet playerBullets[50];
+	Effect effect[50];
+	BossTurret turrets[3];
+
+	// 初期状態へ戻す関数
+	auto ResetGame = [&] ()
+		{
+			// プレイヤー初期化
+			player = { { static_cast<float>(kChipSize) * 3,static_cast<float>(kChipSize) * 14 },{ 8.0f,8.0f },{ 0.0f,0.0f },{ 0.0f,0.8f },{ 64.0f,64.0f },100,100,true,0,0,false,0,100.0f,100.0f,0,{ BULLET_NONE,BULLET_NONE,BULLET_NONE },{ false,false,false },0 };
+			// ボス初期化
+			boss = { { 1400.0f,1400.0f },{ 0.0f,0.0f },{ 128.0f,128.0f },1000.0f,1000.0f,BOSS_RED,BOSS_RED,600,0,60,0,0,false,0,1 };
+			// すべての敵弾を非アクティブにして画面から消す
+			for (int i = 0; i < kMaxBullets; i++)
+			{
+				enemiesBullets[i].isAlive = false;
+			}
+			// プレイヤー弾とエフェクトを初期化
+			for (int i = 0; i < 50; i++)
+			{
+				playerBullets[i].isAlive = false;
+				effect[i].isAlive = false;
+			}
+			// 小型敵を非アクティブにする
+			for (int i = 0; i < 3; i++)
+			{
+				turrets[i].isAlive = false;
+			}
+			// ヒットストップを解除
+			hitStopTimer = 0;
+		};
+
+	// 起動直後にリセットし、初期状態にする
+	ResetGame();
 
 	//const int kWhiteTexture = Novice::LoadTexture("./NoviceResources/white1x1.png");
 	const int kPlayerTextureHandle = Novice::LoadTexture("./Resources/player.png");
+	//const int kBulletTextureHandle = Novice::LoadTexture("./Resources/bullet.png");
 	const int kMapChipTextureHandle = Novice::LoadTexture("./Resources/block.png");
 	const int kFloorTextureHandle = Novice::LoadTexture("./Resources/floor.png");
 	const int kTitleTextureHandle = Novice::LoadTexture("./Resources/title.png");
@@ -172,17 +275,17 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 			case TITLE:
 				if (keys[DIK_SPACE] && !preKeys[DIK_SPACE])
 				{
-					currentScene = BATTLE;
+					ResetGame();
 
-					player.position.x = static_cast<float>(kChipSize) * 3;
-					player.position.y = static_cast<float>(kChipSize) * 14;
-					player.speed = { 8.0f,8.0f };
-					player.velocity = { 0.0f,0.0f };
-					player.acceleration = { 0.0f,0.8f };
-					player.size = { 64.0f,64.0f };
-					player.jumpCount = 0;
-					player.isGrounded = true;
-					player.dropThroughTimer = 0;
+					currentScene = TUTORIAL;
+				}
+				break;
+
+			case TUTORIAL:
+				if (keys[DIK_SPACE] && !preKeys[DIK_SPACE])
+				{
+					//ResetGame();
+					currentScene = BATTLE;
 				}
 				break;
 
@@ -335,6 +438,17 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 					1.0f, 1.0f,
 					0.0f,
 					WHITE
+				);
+				break;
+			}
+			case TUTORIAL:
+			{
+				Novice::DrawSprite(
+					0, 0,
+					kTitleTextureHandle,
+					1.0f, 1.0f,
+					0.0f,
+					0x000000AA
 				);
 				break;
 			}
