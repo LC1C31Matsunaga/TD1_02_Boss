@@ -1,5 +1,7 @@
 #include <Novice.h>
 #include <stdio.h>
+#include <math.h>
+#include <stdlib.h>
 #pragma region class
 #include "Game.h"
 #include "Stage.h"
@@ -19,45 +21,8 @@ const char kWindowTitle[] = "1249_TRINITY_BREAK";
 ///========================================
 
 // プレイヤー
-struct Player
-{
-	Vector2 position;
-	Vector2 speed;
-	Vector2 velocity;
-	Vector2 acceleration;
-	Vector2 size;
-	int hp, maxHp;
-	bool isGrounded;			// 地面にいるか
-	int jumpCount;
-	int dropThroughTimer;		// 足場すり抜け時間
 
-	// 盾
-	bool isShielding;			// 盾を構えているか
-	int shieldFrames;
-	float shieldEnergy;			// 展開エネルギー
-	float maxShieldEnergy;		// 最大展開エネルギー
-	int stunTimer;				// 行動不能タイマー
 
-	BulletColor stock[3];		// 吸収した弾
-	bool stockJust[3];			// ジャスト吸収した弾
-	int stockCount;				// ストック内の弾の数
-};
-
-// 弾
-struct Bullet
-{
-	bool isAlive;
-	Vector2 position;
-	Vector2 velocity;
-	float radius;
-	BulletColor color;
-	RecipeType recipe;
-	float damage;
-	bool isJust;			// ジャスト吸収したか
-	bool isHitting;			// 当たったか
-	int respawnTimer;
-	int hitCooldown;
-};
 
 // エフェクト
 struct Effect
@@ -71,37 +36,8 @@ struct Effect
 	int maxTimer;
 };
 
-// ボス
-struct Boss
-{
-	Vector2 position;
-	Vector2 velocity;
-	Vector2 size;
-	float hp, maxHp;
-	BossForm currentForm;		// 現在のフォーム
-	BossForm nextForm;			// 次のフォーム
 
-	int formTimer;
-	int shiftTimer;				//フォームチェンジ
-	int attackTimer;
-	int freezeTimer;
-	int poisonDamage;
 
-	bool hasIceShield;
-	int iceShieldHp;
-	int phase;
-};
-
-// ボスタレット
-struct BossTurret
-{
-	bool isAlive;
-	Vector2 position;
-	Vector2 size;
-	float hp;
-	BulletColor color;
-	int attackTimer;
-};
 
 // Windowsアプリでのエントリーポイント(main関数)
 int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
@@ -134,25 +70,27 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 		{ 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1 },
 		{ 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1 },
 	};
+	Player player;
+	
+	
 
-	Player player{};
-	player.position.x = static_cast<float>(kChipSize) * 3;
-	player.position.y = static_cast<float>(kChipSize) * 14;
-	player.speed = { 8.0f,8.0f };
-	player.velocity = { 0.0f,0.0f };
-	player.acceleration = { 0.0f,0.8f };
-	player.size = { 64.0f,64.0f };
-	player.jumpCount = 0;
-	player.isGrounded = true;
+	Bullet bullets[kMaxBullet]{};
+	
+
+	Boss boss;
+	
 
 	//const int kWhiteTexture = Novice::LoadTexture("./NoviceResources/white1x1.png");
 	const int kPlayerTextureHandle = Novice::LoadTexture("./Resources/player.png");
+	const int kBossTextureHandle = Novice::LoadTexture("./Resources/boss.png");
 	const int kMapChipTextureHandle = Novice::LoadTexture("./Resources/block.png");
 	const int kFloorTextureHandle = Novice::LoadTexture("./Resources/floor.png");
 	const int kTitleTextureHandle = Novice::LoadTexture("./Resources/title.png");
 	const int kBackGroundTextureHandle = Novice::LoadTexture("./Resources/backGround.png");
 	const int kClearTextureHandle = Novice::LoadTexture("./Resources/clear.png");
 	const int kGameOverTextureHandle = Novice::LoadTexture("./Resources/gameOver.png");
+	const int kBulletTextureHandle = Novice::LoadTexture("./Resources/bullet.png");
+	const int kShieldTextureHandle = Novice::LoadTexture("./Resources/shield.png");
 
 	// ウィンドウの×ボタンが押されるまでループ
 	while (Novice::ProcessMessage() == 0) {
@@ -183,11 +121,20 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 					player.jumpCount = 0;
 					player.isGrounded = true;
 					player.dropThroughTimer = 0;
+					
+					boss.position = { 1100.0f, 360.0f };
 				}
 				break;
 
 			case BATTLE:
 			{
+				// 盾の更新
+				UpdateShield(player);
+
+				// 弾の吸収
+				AbsorbBullet(player, bullets);
+
+
 				player.velocity.x = 0.0f;
 
 				if (keys[DIK_A])
@@ -219,6 +166,10 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 					player.dropThroughTimer = 12;
 					player.isGrounded = false;
 				}
+
+				
+
+				
 
 				player.velocity.y += player.acceleration.y;
 
@@ -301,6 +252,12 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 							player.velocity.y = 0.0f;
 						}
 					}
+					
+					// ボスの攻撃
+					BossShoot(boss, player, bullets);
+
+					UpdateBullets(bullets);
+
 				}
 
 				break;
@@ -378,10 +335,58 @@ int WINAPI WinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPSTR, _In_ int) {
 					}
 				}
 
+			
+
+				
+
+
+				for (int i = 0; i < kMaxBullet; i++) {
+					if (bullets[i].isAlive) {
+						bullets[i].color = 1;
+
+						switch (bullets[i].colorType) {
+						case BULLET_BLACK:
+							bullets[i].color = BLACK;
+							break;
+
+						case BULLET_RED:
+							bullets[i].color = RED;
+							break;
+
+						case BULLET_BLUE:
+							bullets[i].color = BLUE;
+							break;
+
+						case BULLET_YELLOW:
+							bullets[i].color = 0xFFFF00FF;
+							break;
+						}
+
+						Novice::DrawSprite(
+							static_cast<int>(bullets[i].position.x),
+							static_cast<int>(bullets[i].position.y),
+							kBulletTextureHandle,
+							1.0f, 1.0f,
+							0.0f,
+							bullets[i].color);
+					}
+				}
+
+				DrawShield(player, kShieldTextureHandle);
+
 				Novice::DrawSprite(
 					static_cast<int>(player.position.x),
 					static_cast<int>(player.position.y),
 					kPlayerTextureHandle,
+					1.0f, 1.0f,
+					0.0f,
+					WHITE
+				);
+
+				Novice::DrawSprite(
+					static_cast<int>(boss.position.x),
+					static_cast<int>(boss.position.y),
+					kBossTextureHandle,
 					1.0f, 1.0f,
 					0.0f,
 					WHITE
