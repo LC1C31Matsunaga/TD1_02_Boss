@@ -1,4 +1,5 @@
 #pragma once
+#include <stdint.h>
 
 ///========================================
 /// 定数
@@ -78,4 +79,23 @@ struct Vector2
 {
 	float x;
 	float y;
+};
+
+class Game
+{
+public:
+	void Isit();
+
+private:
+
+	int playerTextureHandle_;
+	int shieldTextureHandle_;
+	//int bossTextureHandle_;
+	//int bulletTextureHandle_;
+	int blockTextureHandle_;
+	int floorTextureHandle_;
+	int titleTextureHandle_;
+	int backGroundTextureHandle_;
+	int clearTextureHandle_;
+	int gameOverTextureHandle_;
 };
